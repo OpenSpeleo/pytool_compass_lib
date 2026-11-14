@@ -16,6 +16,9 @@ compass convert --input_file=./tests/artifacts/random.dat  --output_file=random.
 
 ## GeoJSON section colors
 
+For native shot annotations and solved original destination coordinates, see the
+optional [`on_resolved_shot` callback](docs/resolved-shots.md).
+
 GeoJSON survey legs include `properties.color`, an opaque CSS `#rrggbb` color.
 Every shot in a DAT survey block receives the same generated section color.
 Sections sharing a station have different colors, including across MAK-linked

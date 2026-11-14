@@ -33,6 +33,7 @@ from __future__ import annotations
 import datetime
 import logging
 import math
+import posixpath
 import uuid
 from collections import deque
 from dataclasses import dataclass
@@ -60,9 +61,11 @@ from compass_lib.enums import Datum
 from compass_lib.geo_utils import GeoLocation
 from compass_lib.geo_utils import get_declination
 from compass_lib.io import load_project
+from compass_lib.resolved_shot import ResolvedShot
 from compass_lib.section_colors import assign_section_colors
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from compass_lib.loop_closure import LoopClosure
@@ -2166,6 +2169,58 @@ def survey_to_geojson(
     )
 
 
+def _notify_resolved_shots(
+    project: CompassMakFile,
+    survey: ComputedSurvey,
+    on_resolved_shot: Callable[[ResolvedShot], None],
+) -> None:
+    """Join native observations to solved stations before leg deduplication matters."""
+    if survey.utm_zone is None:
+        raise InvalidCoordinateError("Cannot resolve shots without a UTM zone")
+    link_names = _get_link_names(project)
+    scopes = _compute_file_scopes(project)
+    cache: dict[tuple[float, float], tuple[float, float]] = {}
+    for directive in project.file_directives:
+        if directive.data is None:
+            continue
+        scope = scopes[directive.file]
+        path = posixpath.normpath(directive.file.replace("\\", "/"))
+        for section in directive.data.surveys:
+            for shot in section.shots:
+                if shot.excluded_from_all_processing or shot.excluded_from_plotting:
+                    continue
+                start = _scope_name(shot.from_station_name, scope, link_names)
+                stop = _scope_name(shot.to_station_name, scope, link_names)
+                if start == stop or start not in survey.stations:
+                    continue
+                station = survey.stations.get(stop)
+                if station is None:
+                    continue
+                longitude, latitude = _cached_utm_to_wgs84(
+                    station.easting,
+                    station.northing,
+                    survey.utm_zone,
+                    survey.utm_northern,
+                    survey.datum or Datum.WGS_1984,
+                    cache,
+                )
+                on_resolved_shot(
+                    ResolvedShot(
+                        uuid=None,
+                        shot_id=shot.to_station_name,
+                        from_id=shot.from_station_name,
+                        namespace=(path, section.header.survey_name or ""),
+                        length_m=length_to_meters(shot.length)
+                        if shot.length is not None
+                        else None,
+                        azimuth=shot.frontsight_azimuth,
+                        comment=shot.comment,
+                        longitude=longitude,
+                        latitude=latitude,
+                    )
+                )
+
+
 def project_to_geojson(
     project: CompassMakFile,
     *,
@@ -2175,6 +2230,7 @@ def project_to_geojson(
     include_anchors: bool = False,
     color_by_origin: bool = True,
     loop_closure: LoopClosure | None = None,
+    on_resolved_shot: Callable[[ResolvedShot], None] | None = None,
 ) -> FeatureCollection:
     """Convert a Compass project to GeoJSON.
 
@@ -2189,12 +2245,13 @@ def project_to_geojson(
         include_anchors: Include Point features for anchor stations
         color_by_origin: Color stations and legs by propagation origin
         loop_closure: Optional loop-closure configuration
+        on_resolved_shot: Receives each resolved native shot at its original TO end.
 
     Returns:
         GeoJSON FeatureCollection
     """
     survey = compute_survey_coordinates(project, loop_closure=loop_closure)
-    return survey_to_geojson(
+    output = survey_to_geojson(
         survey,
         include_stations=include_stations,
         include_legs=include_legs,
@@ -2202,6 +2259,9 @@ def project_to_geojson(
         include_anchors=include_anchors,
         color_by_origin=color_by_origin,
     )
+    if on_resolved_shot is not None:
+        _notify_resolved_shots(project, survey, on_resolved_shot)
+    return output
 
 
 def convert_mak_to_geojson(
@@ -2215,6 +2275,7 @@ def convert_mak_to_geojson(
     color_by_origin: bool = True,
     loop_closure: LoopClosure | None = None,
     minify: bool = False,
+    on_resolved_shot: Callable[[ResolvedShot], None] | None = None,
 ) -> str:
     """Convert a MAK file (with DAT files) to GeoJSON.
 
@@ -2242,6 +2303,7 @@ def convert_mak_to_geojson(
         include_anchors=include_anchors,
         color_by_origin=color_by_origin,
         loop_closure=loop_closure,
+        on_resolved_shot=on_resolved_shot,
     )
 
     # Use orjson for fast serialization

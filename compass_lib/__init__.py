@@ -62,6 +62,7 @@ from compass_lib.models import NEVLocation
 from compass_lib.project.models import CompassMakFile
 from compass_lib.project.models import FileDirective
 from compass_lib.project.models import LinkStation
+from compass_lib.resolved_shot import ResolvedShot
 from compass_lib.survey.models import CompassDatFile
 from compass_lib.survey.models import CompassShot
 from compass_lib.survey.models import CompassSurvey
@@ -107,6 +108,7 @@ __all__ = [
     "LrudAssociation",
     "LrudItem",
     "NEVLocation",
+    "ResolvedShot",
     "Severity",
     "ShotItem",
     "SourceLocation",
